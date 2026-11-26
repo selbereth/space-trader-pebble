@@ -22,6 +22,9 @@ Goal: reach the highest net worth in 100 days (8 systems, 8 goods, loan shark, s
   Shipyard rows are 0 refuel, 1 repair, then the ships.
 - A `\n` in a screen header makes it two lines; use `HDR_SEP` for headers too long for the 144 px screen.
 - `sc_load` swallows Back on `ENC_SC`, so Back cannot skip a pirate encounter.
+- Map (`push_map`, hub row 2) draws from the `SYS` x/y values; `map_point` hardcodes their span (x 2..19, y 3..19).
+- Map touch (`PBL_TOUCH`, emery) subscribes on appear only. `pebble emu-button` cannot touch: run qemu through a
+  `PEBBLE_QEMU_PATH` wrapper that adds `-qmp` and send `input-send-event` abs x/y (0..32767) plus a left button.
 - `vsnprintf` is unsupported by the Pebble SDK (static assert): use the `LOGF`/`SHOW_MSGF` macros built on `snprintf`.
 - Windows are destroyed via `app_timer_register(0, deferred_destroy, w)` in their unload handler.
 - A select handler that pops its own window must return false (the menu is gone; reloading would crash).

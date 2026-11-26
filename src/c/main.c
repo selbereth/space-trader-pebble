@@ -923,27 +923,133 @@ static bool int_select(int i) {
 }
 static const Screen INT_SC = {int_header, int_count, int_row, int_select};
 
+// ---------------------------------------------------------------- star map
+static const char *const SYS_SHORT[NS] = {"Sol", "Agri", "Iron", "Vega", "Kepler", "Hades", "Frost", "Oasis"};
+static int s_map_sel;
+static Layer *s_map_layer;
+
+#define MAP_BAR(w) ((w) >= 200 ? 44 : 34)   // height of the info bar under the map
+static GPoint map_point(int sys, GSize area) {   // same scale on both axes, so screen distance matches fuel use
+  int sx = (area.w - 44) * 16 / 17, sy = (area.h - 24) * 16 / 16;   // systems span x 2..19, y 3..19
+  int k = sx < sy ? sx : sy;                                          // pixels per map unit, x16
+  return GPoint((area.w - 17 * k / 16) / 2 + ((int)SYS[sys].x - 2) * k / 16,
+                6 + (area.h - 24 - k) / 2 + ((int)SYS[sys].y - 3) * k / 16);
+}
+static void map_draw(Layer *l, GContext *ctx) {
+  GRect b = layer_get_bounds(l);
+  bool wide = b.size.w >= 200;
+  int bar = MAP_BAR(b.size.w), line = bar / 2;
+  GSize area = GSize(b.size.w, b.size.h - bar);
+  GFont small = GFONT(wide ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  GFont bold = GFONT(wide ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
+  if (s_map_sel != g.loc) {
+    graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite));
+    graphics_draw_line(ctx, map_point(g.loc, area), map_point(s_map_sel, area));
+  }
+  for (int i = 0; i < NS; i++) {
+    GPoint p = map_point(i, area);
+    bool here = i == g.loc, reach = here || fuel_need(i) <= g.fuel;
+    graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(here ? GColorYellow : reach ? GColorGreen : GColorRed, GColorWhite));
+    graphics_fill_circle(ctx, p, here ? 5 : 3);
+    if (i == s_map_sel) {
+      graphics_context_set_stroke_color(ctx, GColorWhite);
+      graphics_draw_circle(ctx, p, 8);
+    }
+    graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(here ? GColorYellow : GColorWhite, GColorWhite));
+    graphics_draw_text(ctx, SYS_SHORT[i], i == s_map_sel || here ? bold : small,
+                       GRect(p.x - 28, p.y + 3, 56, 20), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  }
+  graphics_context_set_fill_color(ctx, COL_HDR);
+  graphics_fill_rect(ctx, GRect(0, area.h, b.size.w, bar), 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorWhite);
+  static char t[48];   // static: the app stack is small
+  snprintf(t, sizeof(t), "%s %s", SYS[s_map_sel].name, STARS[SYS[s_map_sel].danger]);
+  graphics_draw_text(ctx, t, bold, GRect(4, area.h - 2, b.size.w - 8, line + 2),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (s_map_sel == g.loc) snprintf(t, sizeof(t), "You are here");
+  else {
+    int need = fuel_need(s_map_sel);
+    if (need > max_fuel()) snprintf(t, sizeof(t), "Fuel %d: out of range", need);
+    else snprintf(t, sizeof(t), "Fuel %d of %d, %d days", need, g.fuel, travel_days(s_map_sel));
+  }
+  graphics_draw_text(ctx, t, small, GRect(4, area.h + line - 3, b.size.w - 8, line + 3),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+}
+static void map_move(int step) {
+  s_map_sel = (s_map_sel + step + NS) % NS;
+  layer_mark_dirty(s_map_layer);
+}
+#ifdef PBL_TOUCH
+static void map_touch(const TouchEvent *e, void *ctx) {   // touching or dragging picks the nearest system
+  if (e->type == TouchEvent_Liftoff) return;
+  GRect b = layer_get_bounds(s_map_layer);   // full screen, so touch and layer coordinates match
+  GSize area = GSize(b.size.w, b.size.h - MAP_BAR(b.size.w));
+  if (e->y >= area.h) return;
+  int best = -1, best_d = 32 * 32;           // ignore touches in empty space
+  for (int i = 0; i < NS; i++) {
+    GPoint p = map_point(i, area);
+    int dx = e->x - p.x, dy = e->y - (p.y + 6), d = dx * dx + dy * dy;   // centre of dot and label
+    if (d < best_d) { best = i; best_d = d; }
+  }
+  if (best >= 0 && best != s_map_sel) {
+    s_map_sel = best;
+    layer_mark_dirty(s_map_layer);
+  }
+}
+static void map_appear(Window *w) { touch_service_subscribe(map_touch, NULL); }
+static void map_disappear(Window *w) { touch_service_unsubscribe(); }
+#endif
+static void map_up(ClickRecognizerRef r, void *c) { map_move(-1); }
+static void map_down(ClickRecognizerRef r, void *c) { map_move(1); }
+static void map_cc(void *ctx) {
+  window_single_repeating_click_subscribe(BUTTON_ID_UP, 200, map_up);
+  window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 200, map_down);
+}
+static void map_load(Window *w) {
+  Layer *root = window_get_root_layer(w);
+  s_map_layer = layer_create(layer_get_bounds(root));
+  layer_set_update_proc(s_map_layer, map_draw);
+  layer_add_child(root, s_map_layer);
+  window_set_click_config_provider(w, map_cc);
+}
+static void map_unload(Window *w) {
+  layer_destroy(s_map_layer);
+  app_timer_register(0, deferred_destroy, w);
+}
+static void push_map(void) {
+  s_map_sel = g.loc;
+  Window *w = window_create();
+  window_set_background_color(w, GColorBlack);
+  window_set_window_handlers(w, (WindowHandlers){.load = map_load, .unload = map_unload,
+#ifdef PBL_TOUCH
+    .appear = map_appear, .disappear = map_disappear,
+#endif
+  });
+  window_stack_push(w, true);
+}
+
 // ---------------------------------------------------------------- hub
 static void hub_header(char *b, size_t n) {
   char m[16];
   money(m, sizeof(m), g.cash);
   snprintf(b, n, "Day %d/%d  %s", g.day, MAX_DAY, m);
 }
-static int hub_count(void) { return 8; }
+static int hub_count(void) { return 9; }
 static void hub_row(int i, char *t, char *s) {
   char m[16];
   switch (i) {
     case 0: strcpy(t, "Market"); snprintf(s, S_LEN, "%s  Hold %d/%d", SYS[g.loc].name, hold_used(), hold_cap()); break;
     case 1: strcpy(t, "Travel"); snprintf(s, S_LEN, "Fuel %d/%d", g.fuel, max_fuel()); break;
-    case 2: strcpy(t, "Shipyard"); snprintf(s, S_LEN, "%s  Hull %d/%d", SHIPS[g.ship].name, g.hull, max_hull()); break;
-    case 3: strcpy(t, "Bank"); snprintf(s, S_LEN, "Debt $%ld", (long)g.debt); break;
-    case 4: strcpy(t, "Intel"); strcpy(s, "Prices you last saw"); break;
-    case 5:
+    case 2: strcpy(t, "Map"); strcpy(s, "Where the systems are"); break;
+    case 3: strcpy(t, "Shipyard"); snprintf(s, S_LEN, "%s  Hull %d/%d", SHIPS[g.ship].name, g.hull, max_hull()); break;
+    case 4: strcpy(t, "Bank"); snprintf(s, S_LEN, "Debt $%ld", (long)g.debt); break;
+    case 5: strcpy(t, "Intel"); strcpy(s, "Prices you last saw"); break;
+    case 6:
       strcpy(t, "News");
       if (g.ev_pct) snprintf(s, S_LEN, "%s%s @ %s", g.ev_pct > 100 ? "+" : "-", GOOD_NAME[g.ev_good], SYS[g.ev_sys].name);
       else strcpy(s, "Markets calm");
       break;
-    case 6:
+    case 7:
       strcpy(t, "Captain's Log");
       money(m, sizeof(m), net_worth());
       snprintf(s, S_LEN, "Worth %s", m);
@@ -960,10 +1066,11 @@ static bool hub_select(int i) {
   switch (i) {
     case 0: push_screen(&MKT_SC); break;
     case 1: push_screen(&TRV_SC); break;
-    case 2: push_screen(&SHP_SC); break;
-    case 3: push_screen(&BNK_SC); break;
-    case 4: push_screen(&INT_SC); break;
-    case 5: {
+    case 2: push_map(); break;
+    case 3: push_screen(&SHP_SC); break;
+    case 4: push_screen(&BNK_SC); break;
+    case 5: push_screen(&INT_SC); break;
+    case 6: {
       char e[100];
       event_text(e, sizeof(e));
       SHOW_MSGF("GALACTIC NEWS\n\n%s\n\nEvery good is cheapest at its home system and dearer the farther you carry it. "
@@ -971,7 +1078,7 @@ static bool hub_select(int i) {
                 "Arms are contraband in law-abiding systems. Pirates steal cash (20%% if you lose a fight) and scale with your wealth: keep spare money in the Bank.", e);
       break;
     }
-    case 6: {
+    case 7: {
       char w[16], c[16], b[16], d[16];
       int32_t worth = net_worth();
       money(w, sizeof(w), worth);

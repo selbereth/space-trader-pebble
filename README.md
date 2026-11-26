@@ -8,6 +8,7 @@ A menu-driven trading game for Pebble smartwatches, written in C. Buy low, sell 
 ## Features
 
 - 8 trade goods with drifting prices, home-system price gradients and your own price impact
+- A star map showing where each system is and what you can reach
 - 5 ships (Skiff, Courier, Hauler, Corvette, Freighter) with different cargo, range, weapons and shields
 - Fuel range limits, a loan shark, savings, crew wages and dock fees
 - Pirates that scale with your wealth, contraband, random events and market news
@@ -15,7 +16,7 @@ A menu-driven trading game for Pebble smartwatches, written in C. Buy low, sell 
 
 ## Controls
 
-Menus use UP / DOWN / SELECT / BACK. On the trade screen UP buys, DOWN sells and SELECT cycles x1 / x5 / x10 / MAX.
+Menus use UP / DOWN / SELECT / BACK. On the trade screen UP buys, DOWN sells and SELECT cycles x1 / x5 / x10 / MAX. On the map UP / DOWN pick a system, or touch it on a watch with a touchscreen.
 
 ## Build
 
