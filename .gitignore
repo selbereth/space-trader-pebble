@@ -1,0 +1,7 @@
+build/
+.lock-waf*
+.login.log
+__pycache__/
+*.pyc
+*.pbw
+shots/

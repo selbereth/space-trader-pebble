@@ -1,0 +1,21 @@
+{
+  "name": "space-trader",
+  "author": "selbereth",
+  "version": "1.0.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Space Trader",
+    "uuid": "5d1f6c1e-3b7a-4e0f-9a52-8c4b7e2a91d3",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": ["emery", "basalt"],
+    "watchapp": {
+      "watchface": false
+    },
+    "resources": {
+      "media": []
+    }
+  }
+}
