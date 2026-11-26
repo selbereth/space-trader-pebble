@@ -17,6 +17,11 @@ Goal: reach the highest net worth in 100 days (8 systems, 8 goods, loan shark, s
   `pebble screenshot --no-open --emulator emery x.png`; buttons via `pebble emu-button click select --emulator emery`.
 
 ## Gotchas
+- Docking: `finish_trip` pushes the repair (`REP_SC`) then refuel (`FUEL_SC`) prompts under the docking report,
+  each only when something can be bought; `fuel_select` drops the repair prompt if fuel used up the cash.
+  Shipyard rows are 0 refuel, 1 repair, then the ships.
+- A `\n` in a screen header makes it two lines; use `HDR_SEP` for headers too long for the 144 px screen.
+- `sc_load` swallows Back on `ENC_SC`, so Back cannot skip a pirate encounter.
 - `vsnprintf` is unsupported by the Pebble SDK (static assert): use the `LOGF`/`SHOW_MSGF` macros built on `snprintf`.
 - Windows are destroyed via `app_timer_register(0, deferred_destroy, w)` in their unload handler.
 - A select handler that pops its own window must return false (the menu is gone; reloading would crash).

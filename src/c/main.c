@@ -321,6 +321,7 @@ static void show_msg(void) {   // shows s_msg
 #define SHOW_MSGF(...) do { snprintf(s_msg, sizeof(s_msg), __VA_ARGS__); show_msg(); } while (0)
 
 // ---- generic menu screen ----
+#define HDR_SEP (PBL_DISPLAY_WIDTH >= 200 ? "  " : "\n")   // long headers take two lines on narrow screens
 typedef struct Screen {
   void (*header)(char *b, size_t n);
   int (*count)(void);
@@ -334,7 +335,11 @@ typedef struct {
 } SCtx;
 
 static uint16_t sc_rows(MenuLayer *m, uint16_t sec, void *d) { return ((SCtx *)d)->sc->count(); }
-static int16_t sc_hh(MenuLayer *m, uint16_t sec, void *d) { return MENU_CELL_BASIC_HEADER_HEIGHT; }
+static int16_t sc_hh(MenuLayer *m, uint16_t sec, void *d) {   // 16 px per header line
+  char b[48] = "";
+  ((SCtx *)d)->sc->header(b, sizeof(b));
+  return strchr(b, '\n') ? 2 * MENU_CELL_BASIC_HEADER_HEIGHT : MENU_CELL_BASIC_HEADER_HEIGHT;
+}
 static void sc_hdraw(GContext *ctx, const Layer *cell, uint16_t sec, void *d) {
   char b[48] = "";
   ((SCtx *)d)->sc->header(b, sizeof(b));
@@ -354,6 +359,14 @@ static void sc_select(MenuLayer *m, MenuIndex *idx, void *d) {
   SCtx *c = d;
   if (c->sc->select(idx->row)) menu_layer_reload_data(c->menu);
 }
+// the pirate screen ignores Back: the player has to choose an option
+static const Screen ENC_SC;
+static ClickConfigProvider s_menu_ccp;
+static void no_click(ClickRecognizerRef r, void *ctx) {}
+static void no_back_ccp(void *ctx) {
+  s_menu_ccp(ctx);
+  window_single_click_subscribe(BUTTON_ID_BACK, no_click);
+}
 static void sc_load(Window *w) {
   SCtx *c = window_get_user_data(w);
   Layer *root = window_get_root_layer(w);
@@ -366,6 +379,10 @@ static void sc_load(Window *w) {
   menu_layer_set_highlight_colors(c->menu, COL_HL, GColorWhite);
 #endif
   menu_layer_set_click_config_onto_window(c->menu, w);
+  if (c->sc == &ENC_SC) {
+    s_menu_ccp = window_get_click_config_provider(w);
+    window_set_click_config_provider_with_context(w, no_back_ccp, c->menu);
+  }
   layer_add_child(root, menu_layer_get_layer(c->menu));
 }
 static void sc_appear(Window *w) {
@@ -379,9 +396,9 @@ static void sc_unload(Window *w) {
   free(c);
   app_timer_register(0, deferred_destroy, w);
 }
-static void push_screen(const Screen *sc) {
+static Window *push_screen(const Screen *sc) {
   SCtx *c = malloc(sizeof(SCtx));
-  if (!c) return;
+  if (!c) return NULL;
   c->sc = sc;
   c->menu = NULL;
   Window *w = window_create();
@@ -389,6 +406,7 @@ static void push_screen(const Screen *sc) {
   window_set_background_color(w, GColorBlack);
   window_set_window_handlers(w, (WindowHandlers){.load = sc_load, .appear = sc_appear, .unload = sc_unload});
   window_stack_push(w, true);
+  return w;
 }
 
 // ---------------------------------------------------------------- trade window
@@ -507,16 +525,82 @@ static void game_over(const char *reason) {
   show_msg();
 }
 
+// ---------------------------------------------------------------- refuelling and repairs
+static int refuel_units(void) {   // how much can be bought here with the cash in hand
+  int n = max_fuel() - g.fuel, afford = g.cash / fuel_price();
+  return n < afford ? n : afford;
+}
+static bool refuel(void) {
+  int n = refuel_units();
+  if (n <= 0) return false;
+  g.fuel += n;
+  g.cash -= n * fuel_price();
+  return true;
+}
+static int repair_units(void) {
+  int n = max_hull() - g.hull, afford = g.cash / repair_price();
+  return n < afford ? n : afford;
+}
+static bool repair(void) {
+  int n = repair_units();
+  if (n <= 0) return false;
+  g.hull += n;
+  g.cash -= n * repair_price();
+  return true;
+}
+static void rep_header(char *b, size_t n) { snprintf(b, n, "Repair?  Hull %d/%d", g.hull, max_hull()); }
+static int yesno_count(void) { return 2; }
+static void rep_row(int i, char *t, char *s) {
+  if (i == 0) {
+    int n = repair_units();
+    strcpy(t, "Yes, repair");
+    snprintf(s, S_LEN, "+%d hull for $%d", n, n * repair_price());
+  } else {
+    strcpy(t, "No");
+    snprintf(s, S_LEN, "Keep $%ld", (long)g.cash);
+  }
+}
+static bool rep_select(int i) {
+  if (i == 0) repair();
+  window_stack_pop(true);
+  return false;
+}
+static const Screen REP_SC = {rep_header, yesno_count, rep_row, rep_select};
+
+static Window *s_rep_win;   // repair prompt waiting under the refuel prompt
+static void fuel_header(char *b, size_t n) { snprintf(b, n, "Refuel?  Fuel %d/%d", g.fuel, max_fuel()); }
+static void fuel_row(int i, char *t, char *s) {
+  if (i == 0) {
+    int n = refuel_units();
+    strcpy(t, "Yes, refuel");
+    snprintf(s, S_LEN, "+%d fuel for $%d", n, n * fuel_price());
+  } else {
+    strcpy(t, "No");
+    snprintf(s, S_LEN, "Keep $%ld", (long)g.cash);
+  }
+}
+static bool fuel_select(int i) {
+  if (i == 0) refuel();
+  if (s_rep_win && repair_units() <= 0) window_stack_remove(s_rep_win, false);   // fuel took the cash
+  s_rep_win = NULL;
+  window_stack_pop(true);
+  return false;
+}
+static const Screen FUEL_SC = {fuel_header, yesno_count, fuel_row, fuel_select};
+
 static void finish_trip(void) {
   if (g.hull <= 0) { game_over("Your ship was destroyed."); return; }
   if (g.day >= MAX_DAY) { game_over("Your trading licence has expired."); return; }
-  char news[100] = "";
+  static char news[100], e[80];   // static: the app stack is small and a screen is pushed below
+  news[0] = 0;
   if (s_newev) {
-    char e[80];
     event_text(e, sizeof(e));
     snprintf(news, sizeof(news), "NEWS: %s\n", e);
   }
   snprintf(s_msg, sizeof(s_msg), "Docked at %s.\nDay %d of %d.\n%s%s", SYS[g.loc].name, g.day, MAX_DAY, news, s_log);
+  // pushed bottom up: dismissing the docking report shows refuel, then repair
+  s_rep_win = repair_units() > 0 ? push_screen(&REP_SC) : NULL;
+  if (refuel_units() > 0) push_screen(&FUEL_SC);
   show_msg();
 }
 
@@ -549,7 +633,7 @@ static int lose_cargo(int num, int den) {
   return tot;
 }
 
-static void enc_header(char *b, size_t n) { snprintf(b, n, "PIRATES! Hull %d Shield %d", g.hull, g.shield); }
+static void enc_header(char *b, size_t n) { snprintf(b, n, "PIRATES!%sHull %d  Shield %d", HDR_SEP, g.hull, g.shield); }
 static int enc_count(void) { return 4; }
 static void enc_row(int i, char *t, char *s) {
   switch (i) {
@@ -613,7 +697,7 @@ static void makes(int sys, char *out) {   // goods that are cheapest at this sys
     if (HOME[i] == sys) strcat(out, GOOD_ABBR[i]);
 }
 
-static void trv_header(char *b, size_t n) { snprintf(b, n, "Fuel %d/%d  *=out of range", g.fuel, max_fuel()); }
+static void trv_header(char *b, size_t n) { snprintf(b, n, "Fuel %d/%d%s*=out of range", g.fuel, max_fuel(), HDR_SEP); }
 static int trv_count(void) { return NS - 1; }
 static void trv_row(int i, char *t, char *s) {
   int d = sys_of_row(i);
@@ -714,13 +798,15 @@ static void shp_header(char *b, size_t n) {
 }
 static int shp_count(void) { return NSHIP + 2; }
 static int ship_net(int i) { return SHIPS[i].price - SHIPS[g.ship].price * TRADE_IN / 100; }
-static void shp_row(int i, char *t, char *s) {
-  if (i < NSHIP) {
+// rows: 0 refuel, 1 repair, then the ships
+static void shp_row(int row, char *t, char *s) {
+  int i = row - 2;
+  if (i >= 0) {
     const Ship *sh = &SHIPS[i];
     snprintf(t, T_LEN, "%s%s", sh->name, i == g.ship ? " (yours)" : "");
     if (i == g.ship) snprintf(s, S_LEN, "C%d R%d G%d S%d H%d", sh->hold, sh->fuel, sh->gun, sh->shield, sh->hull);
     else snprintf(s, S_LEN, "$%d C%d R%d G%d S%d", ship_net(i), sh->hold, sh->fuel, sh->gun, sh->shield);
-  } else if (i == NSHIP) {
+  } else if (row == 0) {
     strcpy(t, "Refuel");
     snprintf(s, S_LEN, "%d/%d  $%d/unit", g.fuel, max_fuel(), fuel_price());
   } else {
@@ -728,8 +814,9 @@ static void shp_row(int i, char *t, char *s) {
     snprintf(s, S_LEN, "%d/%d  $%d/pt", g.hull, max_hull(), repair_price());
   }
 }
-static bool shp_select(int i) {
-  if (i < NSHIP) {
+static bool shp_select(int row) {
+  int i = row - 2;
+  if (i >= 0) {
     if (i == g.ship) {
       SHOW_MSGF("%s\nC cargo, R tank range, G weapon power, S shield, H hull.\nTrade-in pays %d%% of the ship price.",
                 SHIPS[i].name, TRADE_IN);
@@ -747,18 +834,10 @@ static bool shp_select(int i) {
     if (g.fuel > max_fuel()) g.fuel = max_fuel();
     g.shield = max_shield();
     vibes_short_pulse();
-  } else if (i == NSHIP) {
-    int n = max_fuel() - g.fuel, afford = g.cash / fuel_price();
-    if (n > afford) n = afford;
-    if (n <= 0) { vibes_short_pulse(); return false; }
-    g.fuel += n;
-    g.cash -= n * fuel_price();
+  } else if (row == 0) {
+    if (!refuel()) { vibes_short_pulse(); return false; }
   } else {
-    int n = max_hull() - g.hull, afford = g.cash / repair_price();
-    if (n > afford) n = afford;
-    if (n <= 0) { vibes_short_pulse(); return false; }
-    g.hull += n;
-    g.cash -= n * repair_price();
+    if (!repair()) { vibes_short_pulse(); return false; }
   }
   return true;
 }
