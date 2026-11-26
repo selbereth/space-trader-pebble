@@ -3,6 +3,11 @@
 Menu-driven Elite/Dope-Wars-style trading game for Pebble (watchapp, C). Targets emery + basalt.
 Goal: reach the highest net worth in 100 days (8 systems, 8 goods, loan shark, shipyard, pirates).
 
+## Repo
+- Public: https://github.com/selbereth/space-trader-pebble (branch `main`, published 2026-11-26). Commits use the GitHub noreply
+  email (set in the repo config). `.gitignore` keeps out `build/`, `.lock-waf*` (holds the full shell environment,
+  including session tokens), `.login.log` and `shots/`; README images are in `screenshots/`.
+
 ## Key files
 - `src/c/main.c`: whole game. Generic `Screen` struct (header/count/row/select) drives every MenuLayer screen
   (hub, market, travel, shipyard, bank, encounter, confirm). Custom windows: trade (UP buy, DOWN sell, SELECT cycles
